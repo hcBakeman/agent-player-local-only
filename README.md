@@ -1,50 +1,51 @@
-# Agent Player – Seamless Multi-Source Video Player
+# Agent Player (Local Only)
 
-**Agent Player** is a modern, responsive, browser-based video player and playlist platform. Add video links from YouTube, Vimeo, direct video files, or HLS streams and play them continuously without manual clicking – seamlessly staying in **Full Screen** mode across video changes.
-
-Hosted live on GitHub Pages: **[https://hcbakeman.github.io/Player/](https://hcbakeman.github.io/Player/)**
+**Agent Player** is a seamless, desktop-oriented web video player and playlist manager that runs locally on your machine. Play YouTube videos, full YouTube playlists, Vimeo links, and direct video files / HLS streams continuously with **persistent Full Screen** mode across track changes.
 
 ---
 
 ## 🌟 Key Features
 
 1. **Continuous Autoplay & Playlist Queue**:
-   - When you press *Play*, videos play sequentially.
-   - When a video ends, the player **automatically advances to the next video** without exiting fullscreen.
-   - Optional *Loop* mode repeats the playlist from the beginning.
+   - Sequential playback with automatic advancement to the next track when a video ends.
+   - Optional **Loop** mode to repeat the playlist continuously.
 
 2. **Persistent Fullscreen Experience**:
-   - Fullscreen is applied to the master container (`#player-container`).
-   - When switching between different formats (e.g., YouTube to MP4 or Vimeo), **fullscreen never breaks**.
-   - Intelligent auto-hiding HUD (Heads-Up Display): controls and timeline smoothly appear on mouse movement and fade out during playback.
+   - Fullscreen is maintained on the master player container (`#player-container`).
+   - Seamlessly switches from YouTube to MP4 or Vimeo without exiting fullscreen.
+   - Smooth auto-hiding HUD (controls and progress bar fade out when mouse is inactive).
 
-3. **Multi-Source Video Engine**:
-   - 🔴 **YouTube**: Standard videos, Shorts, embed URLs, and YouTube Playlists (via official YouTube IFrame API).
-   - 🔵 **Vimeo**: Vimeo video links (via official Vimeo Player SDK).
-   - 🟢 **Direct Video Files**: `.mp4`, `.webm`, `.mov`, `.ogg`, etc.
-   - 🟣 **HLS Streams**: `.m3u8` live and adaptive bitrate streams (via Hls.js).
+3. **Local Backend (`server.py`) with `yt-dlp`**:
+   - **Full YouTube Playlist Support**: Paste any YouTube playlist URL (e.g. `https://www.youtube.com/playlist?list=...`) and all songs are extracted and added to the queue in seconds.
+   - **Direct Video Stream Resolution**: Extracts streams from 1800+ sites.
+   - **Local CORS Handling**: Avoids browser cross-origin blocks.
 
-4. **Playlist Management & Storage**:
-   - **Single URL**: Paste any supported link and optional title.
-   - **Bulk Import**: Paste multiple links (one per line) or YouTube playlist URLs to add all songs/videos at once.
-   - **Auto-Persistence**: Your playlist, playback volume, and settings are saved automatically in `localStorage`.
-   - **Export / Import**: Save and load your playlists anytime as `.json` files.
-   - **Smart Error Recovery**: If a video fails or is blocked, the player automatically skips to the next track after 3 seconds.
+4. **Multi-Source Support**:
+   - 🔴 **YouTube**: Individual videos, Shorts, embed links, and full playlists.
+   - 🔵 **Vimeo**: Direct links and embed formats.
+   - 🟢 **Direct Video Files**: `.mp4`, `.webm`, `.mov`, `.ogg`.
+   - 🟣 **HLS Streams**: `.m3u8` live and adaptive streams.
+
+5. **Volume Control & Shortcuts**:
+   - HUD speaker button with hover volume slider.
+   - Volume adjustment via keyboard arrow keys (`↑` / `↓` in 5% increments) and mute toggle (`M`).
+   - On-screen volume HUD indicator toast.
+   - Persistent volume level and mute state in `localStorage`.
 
 ---
 
-## 🚀 Deployment & Usage
+## 🚀 Quick Start
 
-### 🌐 GitHub Pages (Recommended)
-This is a 100% static client-side web application running entirely in the browser:
-1. Enable **GitHub Pages** in your repository settings:
-   - Go to **Settings** > **Pages**.
-   - Under **Build and deployment**, select **Deploy from a branch**.
-   - Choose `main` branch and `/ (root)` folder, then click **Save**.
-2. Visit your live site at: **https://hcbakeman.github.io/Player/**
+### Windows:
+Double-click **`start.bat`**. This will:
+1. Start the local Python backend server (`server.py`).
+2. Automatically open your default web browser to: **http://localhost:8080**
 
-### 💻 Local Usage
-Simply open `index.html` in any modern web browser or serve locally with any static web server (e.g. `npx serve`, `python -m http.server 8080`, or Live Server).
+### Terminal / Command Line:
+```bash
+python server.py
+```
+Then open your browser to **http://localhost:8080**.
 
 ---
 
@@ -62,11 +63,7 @@ Simply open `index.html` in any modern web browser or serve locally with any sta
 
 ---
 
-## 🛠️ Architecture
-
-| Component | Implementation |
-|---|---|
-| Frontend | Semantic HTML5, modern CSS3 (Glassmorphism dark theme, CSS grid & flexbox) |
-| Video Players | HTML5 `<video>`, YouTube IFrame API, Vimeo SDK, Hls.js |
-| State & Events | Event-driven architecture (`ended`, `onStateChange`, Fullscreen API, `localStorage`) |
-| Deployment | GitHub Pages (zero backend dependencies required) |
+## 📋 Requirements
+- Python 3.8+
+- `yt-dlp` (`pip install yt-dlp`)
+- Modern web browser (Chrome, Edge, Firefox, Brave)

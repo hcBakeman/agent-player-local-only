@@ -25,8 +25,3 @@ ehthumbs.db
 .idea/
 *.swp
 *.swo
-
-# Local server scripts
-server.py
-start.bat
-

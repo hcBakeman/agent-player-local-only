@@ -4,11 +4,6 @@
  */
 
 // ============================================================================
-// Oletus Cloudflare Worker (Mainokseton striimipurkaja)
-// ============================================================================
-const DEFAULT_CF_WORKER = 'https://purple-bonus-6085.keijohoo.workers.dev';
-
-// ============================================================================
 // Tilanhallinta (State)
 // ============================================================================
 const AppState = {
@@ -19,7 +14,6 @@ const AppState = {
   skipErrors: true,
   currentType: null, // 'youtube' | 'vimeo' | 'html5' | 'iframe'
   serverOnline: false,
-  cfWorkerUrl: localStorage.getItem('agentplayer_cf_worker_url') || DEFAULT_CF_WORKER,
   
   // Soitin-instanssit
   ytPlayer: null,
@@ -100,15 +94,7 @@ const DOM = {
   bulkTextarea: document.getElementById('bulk-textarea'),
   btnConfirmBulk: document.getElementById('btn-confirm-bulk'),
   btnCancelBulk: document.getElementById('btn-cancel-bulk'),
-  btnCloseModal: document.getElementById('btn-close-modal'),
-
-  // Cloudflare Proxy -modaali
-  btnCfSettings: document.getElementById('btn-cf-settings'),
-  cfModal: document.getElementById('cf-modal'),
-  inputCfWorkerUrl: document.getElementById('input-cf-worker-url'),
-  btnSaveCf: document.getElementById('btn-save-cf'),
-  btnClearCf: document.getElementById('btn-clear-cf'),
-  btnCloseCfModal: document.getElementById('btn-close-cf-modal')
+  btnCloseModal: document.getElementById('btn-close-modal')
 };
 
 // ============================================================================
@@ -143,165 +129,37 @@ const DEMO_PLAYLIST = [
 ];
 
 // ============================================================================
-// Invidious API - Mainokseton suorastriimi & soittolistapurkaja
-// ============================================================================
-const INVIDIOUS_INSTANCES = [
-  'https://invidious.f5.si',
-  'https://inv.nadeko.net',
-  'https://invidious.nerdvpn.de'
-];
-
-function extractYouTubeId(url) {
-  if (!url) return null;
-  const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([\w-]{11})/i);
-  return match ? match[1] : null;
-}
-
-function extractYouTubePlaylistId(url) {
-  if (!url) return null;
-  const match = url.match(/[?&]list=([a-zA-Z0-9_-]+)/i);
-  return match ? match[1] : null;
-}
-
-async function resolveInvidiousStream(ytId) {
-  if (!ytId) return null;
-
-  // 1. Ensisijainen: Käyttäjän oma Cloudflare Worker (100% ad-free & unblocked)
-  if (AppState.cfWorkerUrl) {
-    try {
-      const cleanUrl = AppState.cfWorkerUrl.replace(/\/+$/, '');
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 12000);
-      const res = await fetch(`${cleanUrl}/api/resolve?id=${encodeURIComponent(ytId)}`, {
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.success && data.streamUrl) {
-          console.log('[CLOUDFLARE] Mainokseton striimi ladattu omalta Workerilta!');
-          return {
-            success: true,
-            streamUrl: data.streamUrl,
-            title: data.title || '',
-            duration: data.duration || 0,
-            type: data.type || 'mp4',
-            thumbnail: data.thumbnail || `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
-            instance: 'Cloudflare Worker'
-          };
-        }
-      }
-    } catch (e) {
-      console.warn('[CLOUDFLARE] Worker-pyyntö epäonnistui, kokeillaan julkisia palvelimia:', e);
-    }
-  }
-
-  // 2. Toissijainen: Julkiset Invidious-instanssit
-  for (const instance of INVIDIOUS_INSTANCES) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`${instance}/api/v1/videos/${encodeURIComponent(ytId)}`, {
-        signal: controller.signal,
-        headers: { 'Accept': 'application/json' }
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (!data) continue;
-
-      let chosenStream = null;
-      if (Array.isArray(data.formatStreams) && data.formatStreams.length > 0) {
-        const mp4Streams = data.formatStreams.filter(s => s.container === 'mp4' && s.url);
-        if (mp4Streams.length > 0) {
-          chosenStream = mp4Streams[0];
-        }
-      }
-
-      if (!chosenStream && data.hlsUrl) {
-        return {
-          success: true,
-          streamUrl: data.hlsUrl,
-          title: data.title || '',
-          duration: data.lengthSeconds || 0,
-          type: 'hls',
-          thumbnail: (data.videoThumbnails && data.videoThumbnails[0]) ? data.videoThumbnails[0].url : `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
-          instance: instance
-        };
-      }
-
-      if (chosenStream && chosenStream.url) {
-        return {
-          success: true,
-          streamUrl: chosenStream.url,
-          title: data.title || '',
-          duration: data.lengthSeconds || 0,
-          type: 'mp4',
-          thumbnail: (data.videoThumbnails && data.videoThumbnails[0]) ? data.videoThumbnails[0].url : `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
-          instance: instance
-        };
-      }
-    } catch (e) {
-      console.warn(`[INVIDIOUS] Instance ${instance} request failed:`, e);
-    }
-  }
-  return null;
-}
-
-async function resolveInvidiousPlaylist(playlistId) {
-  if (!playlistId) return null;
-  for (const instance of INVIDIOUS_INSTANCES) {
-    try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(`${instance}/api/v1/playlists/${encodeURIComponent(playlistId)}`, {
-        signal: controller.signal,
-        headers: { 'Accept': 'application/json' }
-      });
-      clearTimeout(timeoutId);
-
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (data && Array.isArray(data.videos) && data.videos.length > 0) {
-        return {
-          success: true,
-          title: data.title || 'YouTube Soittolista',
-          count: data.videos.length,
-          items: data.videos.map(v => ({
-            url: `https://www.youtube.com/watch?v=${v.videoId}`,
-            originalUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
-            title: v.title || 'Video',
-            duration: v.lengthSeconds || 0,
-            type: 'youtube',
-            sourceId: v.videoId,
-            badgeText: 'YOUTUBE',
-            badgeClass: 'badge-yt'
-          }))
-        };
-      }
-    } catch (e) {
-      console.warn(`[INVIDIOUS] Playlist request failed on ${instance}:`, e);
-    }
-  }
-  return null;
-}
-
-// ============================================================================
 // URL-tunnistus ja parsinta
 // ============================================================================
+function extractCleanYouTubeId(val) {
+  if (!val) return '';
+  const trimmed = String(val).trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=|shorts\/))([a-zA-Z0-9_-]{11})/i);
+  return match ? match[1] : trimmed;
+}
+
 function detectVideoSource(rawUrl) {
   const url = rawUrl.trim();
 
-  // 1. YouTube
-  // Muodot: youtube.com/watch?v=ID, youtu.be/ID, youtube.com/shorts/ID, youtube.com/embed/ID
-  const ytMatch = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i);
+  // 1. YouTube (Video tai Shorts)
+  const ytMatch = url.match(/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?|shorts)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
   if (ytMatch && ytMatch[1]) {
     return {
       type: 'youtube',
       sourceId: ytMatch[1],
       badgeText: 'YouTube',
+      badgeClass: 'badge-yt'
+    };
+  }
+
+  // 1b. YouTube Playlist URL
+  const ytPlMatch = url.match(/[?&]list=([a-zA-Z0-9_-]+)/i);
+  if (ytPlMatch && (url.includes('youtube.com') || url.includes('youtu.be'))) {
+    return {
+      type: 'youtube-playlist',
+      sourceId: ytPlMatch[1],
+      badgeText: 'PLAYLIST',
       badgeClass: 'badge-yt'
     };
   }
@@ -355,6 +213,10 @@ window.onYouTubeIframeAPIReady = function() {
   console.log('YouTube IFrame API valmis');
 };
 
+if (typeof YT !== 'undefined' && YT.Player) {
+  AppState.ytReady = true;
+}
+
 function disableCaptions(player) {
   if (!player) return;
   try {
@@ -372,8 +234,21 @@ function disableCaptions(player) {
 }
 
 function initYouTubePlayer(videoId, onReadyCallback) {
+  const cleanId = extractCleanYouTubeId(videoId);
   const isHttp = window.location.protocol.startsWith('http');
   const origin = isHttp ? window.location.origin : 'https://www.youtube.com';
+
+  // Jos soitin on jo valmis, vaihdetaan video saumattomasti ilman iframen uudelleenluontia
+  if (AppState.ytPlayer && typeof AppState.ytPlayer.loadVideoById === 'function') {
+    try {
+      AppState.ytPlayer.loadVideoById(cleanId);
+      applyVolume();
+      if (onReadyCallback) onReadyCallback();
+      return;
+    } catch (e) {
+      console.warn('loadVideoById epäonnistui, luodaan soitin uudelleen:', e);
+    }
+  }
 
   if (AppState.ytPlayer) {
     try {
@@ -391,10 +266,10 @@ function initYouTubePlayer(videoId, onReadyCallback) {
   DOM.youtubeTarget.appendChild(ytEmbedDiv);
 
   AppState.ytPlayer = new YT.Player('yt-embed-element', {
-    videoId: videoId,
+    videoId: cleanId,
     width: '100%',
     height: '100%',
-    host: 'https://www.youtube-nocookie.com',
+    host: 'https://www.youtube.com',
     playerVars: {
       autoplay: 1,
       controls: 0, // Piilottaa YouTuben omat säätimet ja aikajanan
@@ -473,6 +348,13 @@ function onYouTubeStateChange(event) {
 // Vimeo SDK alustus
 // ============================================================================
 function initVimeoPlayer(videoId, onReadyCallback) {
+  let cleanId = videoId;
+  if (typeof cleanId === 'string' && cleanId.includes('vimeo.com')) {
+    const vm = cleanId.match(/(?:vimeo\.com\/|player\.vimeo\.com\/video\/)(\d+)/i);
+    if (vm) cleanId = vm[1];
+  }
+  videoId = cleanId;
+
   if (AppState.vimeoPlayer) {
     try {
       AppState.vimeoPlayer.loadVideo(videoId).then(() => {
@@ -561,23 +443,9 @@ function initHtml5Video(url, isHls = false) {
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       video.play().catch(e => console.log('Autoplay requires user interaction:', e));
     });
-    hls.on(Hls.Events.ERROR, async (event, data) => {
+    hls.on(Hls.Events.ERROR, (event, data) => {
       if (data.fatal) {
         console.error('HLS error:', data);
-        const currentItem = AppState.playlist[AppState.currentIndex];
-        if (currentItem && !currentItem._hlsRecoverTried) {
-          currentItem._hlsRecoverTried = true;
-          delete currentItem._resolvedStream;
-          console.log('[RECOVERY] HLS-virhe havaittu. Haetaan suora MP4-videovirta...');
-          showStatus('Vaihdetaan suoraan MP4-videoon...');
-          try {
-            const fresh = await resolveInvidiousStream(currentItem.sourceId);
-            if (fresh && fresh.streamUrl) {
-              initHtml5Video(fresh.streamUrl, false);
-              return;
-            }
-          } catch (_) {}
-        }
         handleVideoError('Error playing HLS stream.');
       }
     });
@@ -635,7 +503,7 @@ function activatePlayerElement(type) {
 // ============================================================================
 // Soittolistan toistologiikka (Queue & Autoplay)
 // ============================================================================
-async function playVideoAtIndex(index) {
+function playVideoAtIndex(index) {
   if (index < 0 || index >= AppState.playlist.length) {
     console.warn('Indeksi soittolistan ulkopuolella:', index);
     return;
@@ -643,7 +511,6 @@ async function playVideoAtIndex(index) {
 
   clearTimeout(AppState.errorSkipTimeout);
   AppState.currentIndex = index;
-  const currentReqIndex = index;
   const item = AppState.playlist[index];
 
   DOM.idleScreen.classList.add('hidden');
@@ -663,111 +530,33 @@ async function playVideoAtIndex(index) {
 
   // Käynnistä oikea soitin
   if (item.type === 'youtube') {
-    showStatus('Ladataan videota...');
-    try {
-      // Käytetään valmiiksi esiladattua striimiä jos sellainen on taustalla jo haettu
-      let invStream = item._resolvedStream;
-      if (invStream && invStream.type === 'hls') {
-        invStream = null;
-        delete item._resolvedStream;
-      }
-      if (!invStream) {
-        invStream = await resolveInvidiousStream(item.sourceId);
-      }
-      if (AppState.currentIndex === currentReqIndex && invStream && invStream.streamUrl) {
-        console.log('[STREAM] Videovirta ladattu! Toistetaan HTML5-soittimella.');
-        DOM.hudBadge.textContent = 'YOUTUBE';
-        DOM.hudBadge.className = 'badge badge-yt';
-        if (invStream.title && (item.title.startsWith('YouTube Video') || item.title === 'Video')) {
-          item.title = invStream.title;
-          DOM.hudTitle.textContent = item.title;
-          updatePlaylistUI();
+    activatePlayerElement('youtube');
+    if (AppState.ytReady && window.YT) {
+      initYouTubePlayer(item.sourceId);
+    } else {
+      // Odotetaan hetki jos API latautuu
+      const checkYt = setInterval(() => {
+        if (AppState.ytReady && window.YT) {
+          clearInterval(checkYt);
+          initYouTubePlayer(item.sourceId);
         }
-        activatePlayerElement('mp4');
-        initHtml5Video(invStream.streamUrl, invStream.type === 'hls');
-        resetHudAutoHide();
-
-        // Käynnistetään heti seuraavan kappaleen esilataus taustalla!
-        preloadNextVideo();
-        return;
-      }
-    } catch (err) {
-      console.warn('Invidious stream fetch failed:', err);
+      }, 200);
+      setTimeout(() => clearInterval(checkYt), 5000);
     }
-
-    if (AppState.currentIndex !== currentReqIndex) return;
-
-    // Jos mainoksetonta striimiä ei saatu, ilmoitetaan virheestä eikä pakoteta mainoksia näyttävää upotusta
-    console.warn('[STREAM] Mainoksetonta striimiä ei saatu ladattua.');
-    handleVideoError('Videon suoratoisto epäonnistui ilman mainoksia.');
   } else if (item.type === 'vimeo') {
     activatePlayerElement('vimeo');
     initVimeoPlayer(item.sourceId);
-    preloadNextVideo();
   } else if (item.type === 'hls') {
     activatePlayerElement('mp4');
     initHtml5Video(item.url, true);
-    preloadNextVideo();
   } else {
     // MP4 tai muu suora videotiedosto
     activatePlayerElement('mp4');
     initHtml5Video(item.url, false);
-    preloadNextVideo();
   }
 
   // Varmistetaan että koko ruutu säilyy
   resetHudAutoHide();
-}
-
-/**
- * Älykäs tausta-esilataus: hakee seuraavan videon striimitiedot taustalla
- * edellisen soidessa, jotta siirtymä seuraavaan on välitön ilman 15-20s odotusta.
- */
-async function preloadNextVideo() {
-  if (!AppState.playlist || AppState.playlist.length <= 1) return;
-
-  let nextIndex = AppState.currentIndex + 1;
-  if (nextIndex >= AppState.playlist.length) {
-    if (AppState.isLooping) {
-      nextIndex = 0;
-    } else {
-      return;
-    }
-  }
-
-  const nextItem = AppState.playlist[nextIndex];
-  if (!nextItem || nextItem.type !== 'youtube') return;
-  if (nextItem._resolvedStream && nextItem._resolvedStream.type === 'hls') {
-    delete nextItem._resolvedStream;
-  }
-  if (nextItem._resolvedStream || nextItem._isPreloading) return;
-
-  nextItem._isPreloading = true;
-  console.log(`[PRELOAD] Esiladataan seuraava video taustalla (${nextIndex + 1}/${AppState.playlist.length}): ${nextItem.title || nextItem.sourceId}...`);
-
-  try {
-    const res = await resolveInvidiousStream(nextItem.sourceId);
-    if (res && res.streamUrl) {
-      nextItem._resolvedStream = res;
-      if (res.title && (nextItem.title.startsWith('YouTube Video') || nextItem.title === 'Video')) {
-        nextItem.title = res.title;
-        updatePlaylistUI();
-      }
-      console.log(`[PRELOAD] Seuraava video (${nextItem.title}) on esiladattu ja valmiina!`);
-
-      // Esilämmitetään yhteys Workerin ja CDN:n välille
-      try {
-        fetch(res.streamUrl, {
-          method: 'GET',
-          headers: { 'Range': 'bytes=0-4096' }
-        }).catch(() => {});
-      } catch (_) {}
-    }
-  } catch (err) {
-    console.warn('[PRELOAD] Taustalataus epäonnistui:', err);
-  } finally {
-    nextItem._isPreloading = false;
-  }
 }
 
 /**
@@ -779,19 +568,15 @@ function playNextVideo() {
   const nextIndex = AppState.currentIndex + 1;
 
   if (nextIndex < AppState.playlist.length) {
-    const nextItem = AppState.playlist[nextIndex];
-    const isPreloaded = !!(nextItem && nextItem._resolvedStream);
-    showNextToast(`Next (${nextIndex + 1}/${AppState.playlist.length}): ${nextItem.title || 'Video'}`);
+    showNextToast(`Next video (${nextIndex + 1}/${AppState.playlist.length}): ${AppState.playlist[nextIndex].title}`);
     setTimeout(() => {
       playVideoAtIndex(nextIndex);
-    }, isPreloaded ? 150 : 800);
+    }, 800);
   } else if (AppState.isLooping) {
-    const firstItem = AppState.playlist[0];
-    const isPreloaded = !!(firstItem && firstItem._resolvedStream);
     showNextToast('Looping playlist from start!');
     setTimeout(() => {
       playVideoAtIndex(0);
-    }, isPreloaded ? 150 : 1000);
+    }, 1000);
   } else {
     // Playlist finished
     showStatus('All videos played!');
@@ -908,11 +693,6 @@ function renderProgress(currentTime, duration) {
     DOM.hudDuration.textContent = formatTime(duration);
     const percent = Math.min(100, Math.max(0, (currentTime / duration) * 100));
     DOM.hudProgressBar.style.width = `${percent}%`;
-
-    // Varmistetaan että seuraava kappale on esiladattu taustalla
-    if (currentTime > 4 && AppState.playlist && AppState.playlist.length > 1) {
-      preloadNextVideo();
-    }
   } else {
     DOM.hudDuration.textContent = '--:--';
   }
@@ -1293,26 +1073,14 @@ function stopAllPlayback() {
 
 async function checkServerStatus() {
   const dot = DOM.serverStatusPill ? DOM.serverStatusPill.querySelector('.status-dot') : null;
-  const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-
-  if (!isLocal) {
-    // Ollaan GitHub Pagesissa tai verkossa
-    AppState.serverOnline = false;
-    if (dot) dot.className = 'status-dot online';
-    if (DOM.serverStatusLabel) {
-      DOM.serverStatusLabel.textContent = AppState.cfWorkerUrl ? 'Cloudflare Proxy Online' : 'Ad-Free Web Mode';
-    }
-    return Boolean(AppState.cfWorkerUrl);
-  }
-
   try {
-    const res = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(2000) });
+    const res = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
     if (res.ok) {
       const data = await res.json();
       AppState.serverOnline = true;
       if (dot) dot.className = 'status-dot online';
       if (DOM.serverStatusLabel) {
-        DOM.serverStatusLabel.textContent = 'Server: Online (yt-dlp)';
+        DOM.serverStatusLabel.textContent = 'Palvelin: Online (1800+ sivustoa)';
       }
       return true;
     }
@@ -1321,7 +1089,7 @@ async function checkServerStatus() {
   AppState.serverOnline = false;
   if (dot) dot.className = 'status-dot offline';
   if (DOM.serverStatusLabel) {
-    DOM.serverStatusLabel.textContent = 'Local Server: Offline';
+    DOM.serverStatusLabel.textContent = 'Palvelin: Offline (Käynnistä start.bat)';
   }
   return false;
 }
@@ -1336,62 +1104,47 @@ async function addVideoToPlaylist(url, customTitle = '') {
     /vimeo\.com/i.test(url)
   );
 
-  const ytPlaylistId = extractYouTubePlaylistId(url);
-  const isPlaylist = Boolean(ytPlaylistId) || /list=|playlist/i.test(url);
+  const isPlaylist = /list=|playlist/i.test(url);
   showStatus(isPlaylist ? 'Extracting playlist tracks...' : 'Checking video link...');
 
-  // 1. Jos taustapalvelin on aktiivisena, käytetään paikallista yt-dlp:tä
+  // Yritetään palvelimen purkua
   let resolvedData = null;
-  if (AppState.serverOnline) {
-    try {
-      const res = await fetch(`/api/resolve?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(25000) });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          if (data.isPlaylist && Array.isArray(data.items) && data.items.length > 0) {
-            data.items.forEach(it => {
-              AppState.playlist.push({
-                url: it.url,
-                originalUrl: it.url,
-                title: it.title || 'Video',
-                type: it.type || 'youtube',
-                sourceId: it.sourceId || it.url,
-                badgeText: it.badgeText || 'YOUTUBE',
-                badgeClass: it.badgeClass || 'badge-yt',
-                duration: it.duration || 0
-              });
+  try {
+    const res = await fetch(`/api/resolve?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(25000) });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success) {
+        if (data.isPlaylist && Array.isArray(data.items) && data.items.length > 0) {
+          // Monivideo-soittolista (esim. YouTube Playlist)
+          data.items.forEach(it => {
+            AppState.playlist.push({
+              url: it.url,
+              originalUrl: it.url,
+              title: it.title || 'Video',
+              type: it.type || 'youtube',
+              sourceId: it.sourceId || it.url,
+              badgeText: it.badgeText || 'YOUTUBE',
+              badgeClass: it.badgeClass || 'badge-yt',
+              duration: it.duration || 0
             });
+          });
 
-            savePlaylistToStorage();
-            renderPlaylist();
-            hideStatus();
-            showNextToast(`✨ Added playlist: "${data.playlistTitle || 'YouTube'}" (${data.count} items)!`);
-            return data.items[0];
-          } else if (data.streamUrl) {
-            resolvedData = data;
-          }
+          savePlaylistToStorage();
+          renderPlaylist();
+          hideStatus();
+          showNextToast(`✨ Added playlist: "${data.playlistTitle || 'YouTube'}" (${data.count} items)!`);
+          return data.items[0];
+        } else if (data.streamUrl) {
+          resolvedData = data;
         }
       }
-    } catch (e) {
-      console.log('Server query failed:', e);
     }
-  }
-
-  // 2. Jos palvelin ei ole päällä ja kyseessä on YouTube-soittolista -> Invidious API
-  if (!resolvedData && ytPlaylistId) {
-    showStatus('Fetching YouTube playlist (Invidious API)...');
-    const plData = await resolveInvidiousPlaylist(ytPlaylistId);
-    if (plData && plData.items && plData.items.length > 0) {
-      plData.items.forEach(it => AppState.playlist.push(it));
-      savePlaylistToStorage();
-      renderPlaylist();
-      hideStatus();
-      showNextToast(`✨ Added playlist: "${plData.title}" (${plData.count} items)!`);
-      return plData.items[0];
-    }
+  } catch (e) {
+    console.log('Server query failed:', e);
   }
 
   if (resolvedData) {
+    // Purettu onnistuneesti suora videostriimi palvelimelta!
     const isHls = resolvedData.type === 'hls' || resolvedData.streamUrl.includes('.m3u8');
     const badgeText = resolvedData.extractor ? resolvedData.extractor.toUpperCase() : (isHls ? 'HLS' : 'MP4');
     const badgeClass = resolvedData.extractor ? 'badge-tube' : (isHls ? 'badge-hls' : 'badge-mp4');
@@ -1416,11 +1169,12 @@ async function addVideoToPlaylist(url, customTitle = '') {
     return newItem;
   }
 
-  // 3. Fallback asiakaspään tunnistukseen
+  // Fallback asiakaspään tunnistukseen
   const parsed = detectVideoSource(url);
 
+  // Jos kyseessä on ulkopuolinen sivusto ja palvelin ei ollut tavoitettavissa
   if (!isDirectOrStandard && !AppState.serverOnline) {
-    alert(`⚠️ Note: This link requires the local background server (start.bat / server.py) to resolve direct video streams.`);
+    alert(`⚠️ Note: This link requires the local background server to resolve direct video streams.\n\nRun "start.bat" and open http://localhost:8080.`);
   }
 
   let finalTitle = customTitle.trim();
@@ -1452,7 +1206,6 @@ async function addVideoToPlaylist(url, customTitle = '') {
   savePlaylistToStorage();
   renderPlaylist();
   hideStatus();
-  showNextToast(`Added: ${newItem.title}`);
   return newItem;
 }
 
@@ -1482,7 +1235,29 @@ function loadPlaylistFromStorage() {
   try {
     const saved = localStorage.getItem('agent_player_playlist');
     if (saved) {
-      AppState.playlist = JSON.parse(saved);
+      const parsedList = JSON.parse(saved);
+      if (Array.isArray(parsedList)) {
+        AppState.playlist = parsedList.map(item => {
+          if (item && item.url) {
+            if (item.url.includes('youtube.com') || item.url.includes('youtu.be')) {
+              const detected = detectVideoSource(item.url);
+              if (detected.type === 'youtube') {
+                item.type = 'youtube';
+                item.sourceId = detected.sourceId;
+                item.badgeText = 'YOUTUBE';
+                item.badgeClass = 'badge-yt';
+              }
+            } else if (item.url.includes('vimeo.com')) {
+              const detected = detectVideoSource(item.url);
+              if (detected.type === 'vimeo') {
+                item.type = 'vimeo';
+                item.sourceId = detected.sourceId;
+              }
+            }
+          }
+          return item;
+        });
+      }
       renderPlaylist();
     }
   } catch (e) {
@@ -1515,27 +1290,6 @@ function initEventListeners() {
 
   DOM.html5Video.addEventListener('error', async () => {
     const currentItem = AppState.playlist[AppState.currentIndex];
-
-    // Jos suora YouTube-striimi vanhentui tai estettiin, yritetään ensin kerran virkistää striimi Workerilta
-    if (currentItem && currentItem.sourceId && /youtu\.?be/i.test(currentItem.originalUrl || currentItem.url)) {
-      if (!currentItem._streamRetry) {
-        currentItem._streamRetry = true;
-        console.log('[STREAM] Striimi vanhentui tai katkesi. Haetaan uusi suora striimilinkki Workerilta...');
-        showStatus('Virkistetään videolinkkiä...');
-        try {
-          const fresh = await resolveInvidiousStream(currentItem.sourceId);
-          if (fresh && fresh.streamUrl) {
-            initHtml5Video(fresh.streamUrl, fresh.type === 'hls');
-            return;
-          }
-        } catch (_) {}
-      }
-
-      console.warn('[FALLBACK] Suoraa striimiä ei voitu toistaa ilman mainoksia.');
-      handleVideoError('Suora videotoisto epäonnistui.');
-      return;
-    }
-
     if (currentItem && currentItem.originalUrl && currentItem.originalUrl !== currentItem.url && AppState.serverOnline) {
       console.log('Stream link expired or invalid, refreshing stream from server...');
       showStatus('Refreshing stream link from server...');
@@ -1737,48 +1491,6 @@ function initEventListeners() {
     }
   });
 
-  // Cloudflare Proxy -modaali
-  if (DOM.btnCfSettings) {
-    DOM.btnCfSettings.addEventListener('click', () => {
-      if (DOM.inputCfWorkerUrl) {
-        DOM.inputCfWorkerUrl.value = AppState.cfWorkerUrl || '';
-      }
-      if (DOM.cfModal) {
-        DOM.cfModal.classList.remove('hidden');
-        if (DOM.inputCfWorkerUrl) DOM.inputCfWorkerUrl.focus();
-      }
-    });
-  }
-
-  const closeCfModal = () => DOM.cfModal && DOM.cfModal.classList.add('hidden');
-  if (DOM.btnCloseCfModal) DOM.btnCloseCfModal.addEventListener('click', closeCfModal);
-
-  if (DOM.btnSaveCf) {
-    DOM.btnSaveCf.addEventListener('click', () => {
-      const val = (DOM.inputCfWorkerUrl ? DOM.inputCfWorkerUrl.value : '').trim();
-      AppState.cfWorkerUrl = val || DEFAULT_CF_WORKER;
-      try {
-        localStorage.setItem('agentplayer_cf_worker_url', AppState.cfWorkerUrl);
-      } catch (_) {}
-      closeCfModal();
-      checkServerStatus();
-      showNextToast('☁️ Cloudflare Worker yhdistetty!');
-    });
-  }
-
-  if (DOM.btnClearCf) {
-    DOM.btnClearCf.addEventListener('click', () => {
-      AppState.cfWorkerUrl = DEFAULT_CF_WORKER;
-      if (DOM.inputCfWorkerUrl) DOM.inputCfWorkerUrl.value = DEFAULT_CF_WORKER;
-      try {
-        localStorage.removeItem('agentplayer_cf_worker_url');
-      } catch (_) {}
-      closeCfModal();
-      checkServerStatus();
-      showNextToast('Palautettu oletus Cloudflare Worker.');
-    });
-  }
-
   // Näppäinoikotiet (Keyboard Shortcuts)
   document.addEventListener('keydown', (e) => {
     // Älä käsittele pikanäppäimiä jos käyttäjä kirjoittaa tekstikenttään
@@ -1823,23 +1535,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   await checkServerStatus();
   loadPlaylistFromStorage();
 
-  // Tarkistetaan taustapalvelin säännöllisesti jos ollaan localhostissa
-  const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-  if (isLocal) {
-    setInterval(checkServerStatus, 10000);
-  }
+  // Tarkistetaan taustapalvelin säännöllisesti
+  setInterval(checkServerStatus, 10000);
 
   // Jos soittolista on tyhjä, alustetaan esimerkkilista
   if (AppState.playlist.length === 0) {
     DEMO_PLAYLIST.forEach(item => {
+      const detected = detectVideoSource(item.url);
       AppState.playlist.push({
         url: item.url,
         originalUrl: item.url,
         title: item.title,
-        type: item.type,
-        sourceId: item.url,
-        badgeText: item.type.toUpperCase(),
-        badgeClass: `badge-${item.type}`
+        type: detected.type || item.type,
+        sourceId: detected.sourceId || item.url,
+        badgeText: (detected.type || item.type).toUpperCase(),
+        badgeClass: `badge-${detected.type || item.type}`
       });
     });
     savePlaylistToStorage();
