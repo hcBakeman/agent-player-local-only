@@ -34,12 +34,28 @@ try:
 except ImportError:
     print("[VAROITUS] yt-dlp ei ole asennettu. Asenna suorittamalla: pip install yt-dlp")
 
+def is_safe_http_url(url):
+    """Sallii vain http:// ja https:// -alkuiset URL-osoitteet."""
+    if not isinstance(url, str):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(url.strip())
+        return parsed.scheme.lower() in ('http', 'https') and bool(parsed.netloc)
+    except Exception:
+        return False
+
 def is_playlist_url(url):
     u = url.lower()
     return 'list=' in u or '/playlist' in u or '/sets/' in u
 
 def extract_video_info(url):
     """Purkaa suoran videostriimin tai soittolistan tiedot yt-dlp:llä"""
+    if not is_safe_http_url(url):
+        return {
+            "success": False,
+            "error": "Virheellinen URL: vain http:// ja https:// -osoitteet sallitaan."
+        }
+
     if not HAS_YTDLP:
         return {
             "success": False,
@@ -138,16 +154,23 @@ def extract_video_info(url):
             "error": str(e)
         }
 
+ALLOWED_ORIGINS = {
+    f"http://localhost:{PORT}",
+    f"http://127.0.0.1:{PORT}",
+}
+
 class AgentPlayerHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=DIRECTORY, **kwargs)
 
     def end_headers(self):
-        # Sallitaan CORS ja poistetaan tarpeettomat rajoitukset
-        self.send_header('Access-Control-Allow-Origin', '*')
+        # Sallitaan CORS vain omalta localhost-osoitteelta
+        origin = self.headers.get('Origin', '')
+        if origin in ALLOWED_ORIGINS:
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Vary', 'Origin')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
-        self.send_header('Access-Control-Allow-Private-Network', 'true')
         self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
         self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
         super().end_headers()
@@ -166,6 +189,9 @@ class AgentPlayerHandler(http.server.SimpleHTTPRequestHandler):
             if not url:
                 self.send_json_response({"success": False, "error": "URL puuttuu."}, status=400)
                 return
+            if not is_safe_http_url(url):
+                self.send_json_response({"success": False, "error": "Vain http:// ja https:// -osoitteet sallitaan."}, status=400)
+                return
 
             result = extract_video_info(url)
             self.send_json_response(result)
@@ -178,6 +204,18 @@ class AgentPlayerHandler(http.server.SimpleHTTPRequestHandler):
                 "ytdlp": HAS_YTDLP,
                 "port": PORT
             })
+            return
+
+        # Estetään palvelinskriptien ja piilotiedostojen lukeminen selaimella
+        clean_path = urllib.parse.unquote(parsed.path).lstrip('/')
+        if (
+            clean_path.startswith('.')
+            or '/.' in clean_path
+            or clean_path.startswith('__pycache__')
+            or clean_path.lower().endswith(('.py', '.pyc', '.bat'))
+        ):
+            self.send_response(403)
+            self.end_headers()
             return
 
         # Staattiset tiedostot (index.html, styles.css, app.js...)
@@ -195,6 +233,9 @@ class AgentPlayerHandler(http.server.SimpleHTTPRequestHandler):
                 url = data.get('url')
                 if not url:
                     self.send_json_response({"success": False, "error": "URL puuttuu."}, status=400)
+                    return
+                if not is_safe_http_url(url):
+                    self.send_json_response({"success": False, "error": "Vain http:// ja https:// -osoitteet sallitaan."}, status=400)
                     return
                 result = extract_video_info(url)
                 self.send_json_response(result)
@@ -215,7 +256,7 @@ class AgentPlayerHandler(http.server.SimpleHTTPRequestHandler):
 
 def run():
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("", PORT), AgentPlayerHandler) as httpd:
+    with socketserver.TCPServer(("127.0.0.1", PORT), AgentPlayerHandler) as httpd:
         print("=" * 60)
         print(f"[AGENT PLAYER] Palvelin kaynnissa osoitteessa:")
         print(f"   http://localhost:{PORT}")
